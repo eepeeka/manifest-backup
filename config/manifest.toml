@@ -1,0 +1,8 @@
+# Backup manifest configuration.
+# Paths accept a leading ~ for the current home directory.
+root = "~"
+manifest_path = "~/.local/state/manifest.sha256"
+summary_path = "~/.local/state/manifest-summary.json"
+algorithm = "sha256"
+include = ["Documents", "Projects", "Pictures"]
+exclude = [".cache", ".git", "node_modules", "*.tmp"]
