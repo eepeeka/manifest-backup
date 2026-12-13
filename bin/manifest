@@ -1,0 +1,121 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+REPO_ROOT=$(cd -- "$SCRIPT_DIR/.." && pwd)
+
+# shellcheck source=../lib/config.sh
+source "$REPO_ROOT/lib/config.sh"
+# shellcheck source=../lib/manifest.sh
+source "$REPO_ROOT/lib/manifest.sh"
+
+usage() {
+  cat <<'USAGE'
+Usage: bin/manifest [generate|verify|summary] [options]
+
+Options:
+  --config FILE    TOML configuration file
+  --root DIR       Override the scan root
+  --manifest FILE  Override the manifest path
+  --summary FILE   Override the JSON summary path
+  -h, --help       Show this help
+USAGE
+}
+
+cmd="generate"
+if [[ $# -gt 0 ]]; then
+  case $1 in
+    generate|verify|summary)
+      cmd=$1
+      shift
+      ;;
+  esac
+fi
+
+CONFIG="$REPO_ROOT/config/manifest.toml"
+ROOT_OVERRIDE=""
+MANIFEST_OVERRIDE=""
+SUMMARY_OVERRIDE=""
+
+while [[ $# -gt 0 ]]; do
+  case $1 in
+    --config)
+      CONFIG=${2:?missing value for --config}
+      shift 2
+      ;;
+    --root)
+      ROOT_OVERRIDE=${2:?missing value for --root}
+      shift 2
+      ;;
+    --manifest)
+      MANIFEST_OVERRIDE=${2:?missing value for --manifest}
+      shift 2
+      ;;
+    --summary)
+      SUMMARY_OVERRIDE=${2:?missing value for --summary}
+      shift 2
+      ;;
+    -h|--help)
+      usage
+      exit 0
+      ;;
+    *)
+      printf 'unknown option: %s\n' "$1" >&2
+      usage >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -f $CONFIG ]]; then
+  parse_toml "$CONFIG"
+else
+  CFG_ROOT="$HOME"
+  CFG_MANIFEST="$HOME/.local/state/manifest.sha256"
+  CFG_SUMMARY="$HOME/.local/state/manifest-summary.json"
+  INCLUDE_DIRS=()
+  EXCLUDE_PATTERNS=()
+fi
+
+ROOT=$(expand_path "${ROOT_OVERRIDE:-$CFG_ROOT}")
+MANIFEST=$(expand_path "${MANIFEST_OVERRIDE:-$CFG_MANIFEST}")
+SUMMARY=$(expand_path "${SUMMARY_OVERRIDE:-$CFG_SUMMARY}")
+
+case $cmd in
+  generate)
+    if [[ ! -d $ROOT ]]; then
+      printf 'root is not a directory: %s\n' "$ROOT" >&2
+      exit 2
+    fi
+    mkdir -p "$(dirname "$MANIFEST")"
+    write_manifest "$ROOT" "$MANIFEST"
+    count=$(wc -l < "$MANIFEST" | tr -d ' ')
+    emit_summary "$ROOT" "$MANIFEST" "$count" 0 "$SUMMARY"
+    printf 'wrote %s (%s files)\n' "$MANIFEST" "$count"
+    ;;
+  verify)
+    if [[ ! -f $MANIFEST ]]; then
+      printf 'manifest not found: %s\n' "$MANIFEST" >&2
+      exit 2
+    fi
+    if verify_manifest "$MANIFEST" "$ROOT"; then
+      issues=0
+      status=0
+    else
+      issues=1
+      status=1
+    fi
+    count=$(wc -l < "$MANIFEST" | tr -d ' ')
+    emit_summary "$ROOT" "$MANIFEST" "$count" "$issues" "$SUMMARY"
+    exit "$status"
+    ;;
+  summary)
+    if [[ ! -f $MANIFEST ]]; then
+      printf 'manifest not found: %s\n' "$MANIFEST" >&2
+      exit 2
+    fi
+    count=$(wc -l < "$MANIFEST" | tr -d ' ')
+    emit_summary "$ROOT" "$MANIFEST" "$count" 0 "$SUMMARY"
+    cat "$SUMMARY"
+    ;;
+esac
